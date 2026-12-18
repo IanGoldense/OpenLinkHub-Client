@@ -234,6 +234,20 @@ def test_backend_lists_every_kind(backend):
     assert tiles[3]["thumbnail"].endswith("kind-headset.svg")
 
 
+def test_backend_updates_charging_status(backend, every_api):
+    every_api.devices[SE]["BatteryLevel"] = 42
+    every_api.devices[SE]["Charging"] = 1
+    backend.refresh()
+    tile = next(item for item in backend.devices.items() if item["serial"] == SE)
+    assert (tile["battery"], tile["charging"]) == (42, True)
+    assert backend.session.serial == SE and backend.session.charging
+
+    every_api.devices[SE]["Charging"] = 0
+    backend.refresh()
+    tile = next(item for item in backend.devices.items() if item["serial"] == SE)
+    assert not tile["charging"] and not backend.session.charging
+
+
 def test_backend_device_without_json(backend, every_api):
     every_api.unreadable["BROKEN0TEST"] = "HS80 RGB WIRELESS"
     backend.refresh()

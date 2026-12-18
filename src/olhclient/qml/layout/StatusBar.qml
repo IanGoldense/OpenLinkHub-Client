@@ -39,7 +39,7 @@ Rectangle {
             visible: root.session !== null && root.session.battery >= 0
             spacing: 4
             Image {
-                source: "../icons/battery.svg"
+                source: root.session && root.session.charging ? "../icons/battery-charging.svg" : "../icons/battery.svg"
                 sourceSize: Qt.size(16, 16)
                 anchors.verticalCenter: parent.verticalCenter
             }

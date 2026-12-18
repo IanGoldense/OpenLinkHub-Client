@@ -249,6 +249,6 @@ def test_backend_battery_failure_is_ignored(backend, fake_api, monkeypatch):
     def fail():
         raise ApiError("boom")
 
-    monkeypatch.setattr(fake_api, "battery_levels", fail)
+    monkeypatch.setattr(fake_api, "battery_statuses", fail)
     backend.refresh()
     assert backend.connected and backend.devices.count == 3

@@ -29,7 +29,7 @@ from olhclient.keychron.protocol import KeychronClient
 
 log = logging.getLogger(__name__)
 
-DEVICE_ROLES = ("serial", "product", "name", "thumbnail", "battery", "kind")
+DEVICE_ROLES = ("serial", "product", "name", "thumbnail", "battery", "charging", "kind")
 RECEIVER_THUMBNAIL = QML_DIR / "images" / "slipstream.svg"
 KIND_ORDER = list(DeviceKind)
 
@@ -82,6 +82,7 @@ class Backend(QObject):
         self._devices = DictListModel(DEVICE_ROLES, self)
         self._modules: dict[str, DeviceModule] = {}
         self._infos: dict[str, DeviceInfo] = {}
+        self._battery_statuses: dict[str, tuple[int, bool]] = {}
         # serial -> thumbnail (in the device's lighting colours when it has artwork), as last seen
         self._thumbnails: dict[str, str] = {}
         self._receivers: dict[str, str] = {}
@@ -149,7 +150,7 @@ class Backend(QObject):
             # Only new devices need their full JSON to pick a module.
             new = {serial: device_json(self.api, info) for serial, info in devices.items() if serial not in known}
             try:
-                battery = self.api.battery_levels()
+                battery = self.api.battery_statuses()
             except ApiError:
                 battery = {}
             return {"devices": devices, "new": new, "battery": battery, "receivers": receivers}
@@ -162,6 +163,9 @@ class Backend(QObject):
         self._set_connected(True, f"Connected to {self.api.base_url}")
         self._infos = result["devices"]
         self._receivers = result["receivers"]
+        self._battery_statuses = result["battery"]
+        if isinstance(self._session, DeviceSession):
+            self._session.set_charging(self._battery_statuses.get(self._session.serial, (-1, False))[1])
 
         for serial, device in sorted(result["new"].items(), key=lambda kv: self._order(kv[0])):
             module = self._modules[serial] = self.registry.match(device)
@@ -179,7 +183,8 @@ class Backend(QObject):
                 "product": info.product,
                 "name": self._modules[serial].name if self._modules[serial].layout.views else info.kind.title,
                 "thumbnail": self._thumbnails[serial],
-                "battery": result["battery"].get(serial, -1),
+                "battery": result["battery"].get(serial, (-1, False))[0],
+                "charging": result["battery"].get(serial, (-1, False))[1],
                 "kind": info.kind.value,
             }
             for serial, info in sorted(self._infos.items(), key=lambda kv: self._order(kv[0]))
@@ -372,6 +377,7 @@ class Backend(QObject):
     def _open_session(self, serial: str, device: dict[str, Any], macros: dict[int, str] | None = None) -> None:
         state = DeviceState.from_json(device, self._infos[serial].kind)
         session = DeviceSession(self.api, self.worker, self._modules[serial], state, macros, self)
+        session.set_charging(self._battery_statuses.get(serial, (-1, False))[1])
         session.message.connect(self.notify)
         session.stateChanged.connect(lambda: self._update_thumbnail(serial, session.thumbnail))
         self._set_session(session)

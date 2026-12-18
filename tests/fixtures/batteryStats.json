@@ -1,1 +1,1 @@
-{"code":200,"status":1,"data":{"SE0000000000TEST":{"Device":"SCIMITAR ELITE SE","Level":100,"DeviceType":1}}}
+{"code":200,"status":1,"data":{"SE0000000000TEST":{"Device":"SCIMITAR ELITE SE","Level":100,"DeviceType":1,"Charging":1,"ChargingLabel":"Charging","Connected":true}}}

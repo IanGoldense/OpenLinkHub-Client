@@ -29,6 +29,7 @@ def file_url(path: Path) -> str:
 
 class DeviceSession(QObject):
     stateChanged = Signal()
+    chargingChanged = Signal()
     selectedButtonChanged = Signal()
     profileBusyChanged = Signal()
     #: text, is_error
@@ -48,6 +49,7 @@ class DeviceSession(QObject):
         self._reloading = False
         self._reload_again = False
         self._profile_busy = False
+        self._charging = False
         self._colors: dict[str, str] | None = None
         self._images: dict[str, str] = {}  # view id (and "thumbnail") -> lit artwork URL
         # Features are fixed for the session: what the device offered when it was opened.
@@ -223,6 +225,16 @@ class DeviceSession(QObject):
     @Property(int, notify=stateChanged)
     def battery(self) -> int:
         return -1 if self.state.battery is None else self.state.battery
+
+    @Property(bool, notify=chargingChanged)
+    def charging(self) -> bool:
+        return self._charging
+
+    def set_charging(self, charging: bool) -> None:
+        charging = bool(charging)
+        if charging != self._charging:
+            self._charging = charging
+            self.chargingChanged.emit()
 
     @Property(str, notify=stateChanged)
     def connectionMode(self) -> str:

@@ -166,6 +166,12 @@ def test_battery_levels(api):
 
 
 @respx.mock
+def test_battery_statuses(api):
+    respx.get(f"{BASE}/api/batteryStats").respond(json=load_fixture("batteryStats.json"))
+    assert api.battery_statuses() == {"SE0000000000TEST": (100, True)}
+
+
+@respx.mock
 def test_login_uses_configured_origin():
     client = ApiClient("https://localhost:27003", origin="https://127.0.0.1:27003")
     route = respx.post("https://localhost:27003/auth/login").respond(204)

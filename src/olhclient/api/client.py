@@ -216,9 +216,19 @@ class ApiClient:
     def delete_temperature_profile(self, name: str) -> None:
         self._call("DELETE", "/api/temperatures/delete", {"profile": name})
 
-    def battery_levels(self) -> dict[str, int]:
+    def battery_statuses(self) -> dict[str, tuple[int, bool]]:
         data = self._call("GET", "/api/batteryStats").get("data") or {}
-        return {serial: int(stats.get("Level", 0)) for serial, stats in data.items()}
+        return {
+            serial: (
+                int(stats.get("Level", 0)),
+                int(stats.get("Charging", 0)) == 1 if "Charging" in stats
+                else stats.get("ChargingLabel") == "Charging",
+            )
+            for serial, stats in data.items()
+        }
+
+    def battery_levels(self) -> dict[str, int]:
+        return {serial: status[0] for serial, status in self.battery_statuses().items()}
 
     # -- writes ------------------------------------------------------------
 

@@ -109,6 +109,12 @@ class FakeApi:
     def battery_levels(self) -> dict[str, int]:
         return {s: d["BatteryLevel"] for s, d in self.devices.items() if "BatteryLevel" in d}
 
+    def battery_statuses(self) -> dict[str, tuple[int, bool]]:
+        return {
+            serial: (int(device["BatteryLevel"]), int(device.get("Charging", 0)) == 1)
+            for serial, device in self.devices.items() if "BatteryLevel" in device
+        }
+
     def macros(self) -> dict[int, str]:
         return {macro_id: macro["name"] for macro_id, macro in self.macro_data.items()}
 

@@ -22,6 +22,7 @@ Panel {
             required property string product
             required property string thumbnail
             required property int battery
+            required property bool charging
             readonly property bool current: root.backend.selectedSerial === serial
             width: 160
             height: ListView.view.height
@@ -45,10 +46,28 @@ Panel {
                 y: 62
                 width: parent.width - 8
                 horizontalAlignment: Text.AlignHCenter
-                text: tile.product + (tile.battery >= 0 ? "  " + tile.battery + "%" : "")
+                text: tile.product
                 color: tile.current ? Theme.text : Theme.textDim
                 font.pixelSize: Theme.fontSmall
                 elide: Text.ElideRight
+            }
+            Row {
+                visible: tile.battery >= 0
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: 78
+                spacing: 3
+                Image {
+                    source: tile.charging ? "../icons/battery-charging.svg" : "../icons/battery.svg"
+                    sourceSize: Qt.size(16, 16)
+                    width: 16
+                    height: 16
+                }
+                Text {
+                    text: tile.battery + "%"
+                    color: tile.battery <= 15 ? Theme.danger : Theme.textDim
+                    font.pixelSize: Theme.fontSmall
+                    anchors.verticalCenter: parent.verticalCenter
+                }
             }
             Rectangle {
                 anchors.bottom: parent.bottom
