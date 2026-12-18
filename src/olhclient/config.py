@@ -43,6 +43,7 @@ class Config:
     poll_interval: float = 5.0
     check_updates: bool = True
     start_minimized: bool = False
+    low_battery_audio: bool = False
 
     @property
     def verify(self) -> bool | str:
@@ -54,6 +55,8 @@ class Config:
 
     @classmethod
     def from_values(cls, data: dict[str, Any]) -> Config:
+        if "low_battery_audio" not in data and "low_battery_voice" in data:
+            data = {**data, "low_battery_audio": data["low_battery_voice"]}
         known = {f.name for f in fields(cls)}
         return cls(**{k: v for k, v in data.items() if k in known})
 
@@ -87,6 +90,9 @@ FIELDS: tuple[Field, ...] = (
           restart=False),
     Field("start_minimized", "Start minimized",
           "Start hidden in the system tray (minimized when there is no tray). Applies at the next start.",
+          "client", restart=False),
+        Field("low_battery_audio", "Audio low-battery alerts",
+            "Play a category-specific warning when a wireless device reaches the low-battery level.",
           "client", restart=False),
 )
 

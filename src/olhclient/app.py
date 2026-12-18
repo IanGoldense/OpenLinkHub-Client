@@ -50,7 +50,7 @@ def create_engine(backend: Backend, updater: Updater | None = None, username: st
 
 def restart(argv: list[str]) -> None:
     """Start a new instance with the same arguments, then quit this one."""
-    QProcess.startDetached(sys.executable, ["-m", "olhclient", *argv])
+    QProcess.startDetached(sys.executable, ["-m", "olhclient", "*argv"])
     QCoreApplication.quit()
 
 
@@ -84,13 +84,16 @@ def main(argv: list[str] | None = None) -> int:
                       gpu_scan=scan_gpus if edition.gpu else None, brand=edition.brand)
     updater = Updater(edition=edition)
     editor = ConfigEditor(config_path, openlinkhub=edition.openlinkhub, overrides=overrides,
-                          apply=lambda saved: backend.set_poll_interval(saved.poll_interval),
+                          apply=lambda saved: (backend.set_poll_interval(saved.poll_interval),
+                                               tray.setLowBatteryAudio(saved.low_battery_audio)
+                                               if tray is not None else None),
                           restart=lambda: restart(argv))
     engine = create_engine(backend, updater, config.username, editor, visible=not config.start_minimized)
     if not engine.rootObjects():
         return 1
     window = engine.rootObjects()[0]
-    tray = create_tray(app, window, updater.check, backend.devices)
+    tray = create_tray(app, window, updater.check, backend.devices,
+                      low_battery_audio=config.low_battery_audio)
     if config.start_minimized and tray is None:
         window.showMinimized()  # no tray to restore a hidden window from
     backend.start()

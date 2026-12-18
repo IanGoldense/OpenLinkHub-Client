@@ -43,6 +43,7 @@ def test_editor_shows_file_values_and_defaults(tmp_path):
     assert editor.values["base_url"] == "http://127.0.0.1:27003"
     assert editor.values["poll_interval"] == "5"
     assert editor.values["start_minimized"] is False
+    assert editor.values["low_battery_audio"] is False
     assert editor.explicit["base_url"] and not editor.explicit["origin"]
     assert {f["key"] for f in editor.fields} == set(Config.__dataclass_fields__)
     assert not editor.dirty
@@ -55,9 +56,11 @@ def test_editor_save_apply_and_restart_needed(tmp_path):
     editor = ConfigEditor(path, apply=applied.append)
     editor.setValue("poll_interval", "2")
     editor.setValue("start_minimized", True)
+    editor.setValue("low_battery_audio", True)
     assert editor.dirty
     assert editor.save()
     assert applied[-1].poll_interval == 2 and applied[-1].start_minimized
+    assert applied[-1].low_battery_audio
     assert not editor.restartNeeded  # neither needs a restart
     editor.useDefault("base_url")
     editor.setValue("origin", "https://127.0.0.1:27003")
@@ -90,4 +93,8 @@ def test_editor_reports_unreadable_file(tmp_path):
 
 def test_editor_without_openlinkhub_hides_connection_settings(tmp_path):
     editor = ConfigEditor(tmp_path / "config.toml", openlinkhub=False)
-    assert [f["key"] for f in editor.fields] == ["poll_interval", "check_updates", "start_minimized"]
+    assert [f["key"] for f in editor.fields] == ["poll_interval", "check_updates", "start_minimized", "low_battery_audio"]
+
+
+def test_legacy_low_battery_voice_setting_is_preserved():
+    assert Config.from_values({"low_battery_voice": True}).low_battery_audio

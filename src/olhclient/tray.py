@@ -2,16 +2,25 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QAction, QWindow
+from PySide6.QtMultimedia import QSoundEffect
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
+from olhclient.api.models import DeviceKind
 from olhclient.core.listmodel import DictListModel
 
 #: percent at and below which a battery counts as low (the status bar turns red there too)
 LOW_BATTERY = 15
+AUDIO_DIR = Path(__file__).with_name("audio")
+LOW_BATTERY_AUDIO = {
+    DeviceKind.HEADSET.value: "headphones-low-battery.wav",
+    DeviceKind.MOUSE.value: "mouse-low-battery.wav",
+    DeviceKind.KEYBOARD.value: "keyboard-low-battery.wav",
+}
 
 
 def show_window(window: QWindow) -> None:
@@ -36,13 +45,17 @@ class TrayIcon(QSystemTrayIcon):
     a notification tells when a battery runs low.
     """
 
-    def __init__(self, app: QApplication, window: QWindow, check_updates: Callable[[], None] | None = None):
+    def __init__(self, app: QApplication, window: QWindow, check_updates: Callable[[], None] | None = None,
+                 low_battery_audio: bool = False):
         super().__init__(app.windowIcon(), app)
         self.window = window
         self._title = app.applicationName()
         self._battery_actions: list[QAction] = []
         self._levels: list[tuple[str, int]] = []
         self._low: set[str] = set()  # serials already reported as low
+        self._audio_enabled = False
+        self._audio_effects: dict[str, QSoundEffect] = {}
+        self.setLowBatteryAudio(low_battery_audio)
         self.setToolTip(self._title)
         # QMenu cannot take a non-widget parent, so the tray keeps the reference.
         self.menu = QMenu()
@@ -54,23 +67,20 @@ class TrayIcon(QSystemTrayIcon):
         self.setContextMenu(self.menu)
         self.activated.connect(self._on_activated)
 
-    def _on_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
-        if reason == QSystemTrayIcon.ActivationReason.Trigger:
-            toggle_window(self.window)
-
     def watch(self, devices: DictListModel) -> None:
         """Follow the battery levels of the device list (``battery`` -1: no battery)."""
         def changed(*_: object) -> None:
-            self.set_batteries([(d["serial"], d["product"], d["battery"]) for d in devices.items()])
+            self.set_batteries([(d["serial"], d["product"], d["battery"], d["kind"])
+                                for d in devices.items()])
 
         devices.modelReset.connect(changed)
         devices.dataChanged.connect(changed)
         changed()
 
-    def set_batteries(self, devices: list[tuple[str, str, int]]) -> None:
-        """``(serial, name, level)`` per device; devices with a negative level are left out."""
-        devices = [(serial, name, level) for serial, name, level in devices if level >= 0]
-        levels = [(name, level) for _, name, level in devices]
+    def set_batteries(self, devices: list[tuple[str, str, int, str]]) -> None:
+        """``(serial, name, level, kind)`` per device; negative levels are left out."""
+        devices = [(serial, name, level, kind) for serial, name, level, kind in devices if level >= 0]
+        levels = [(name, level) for _, name, level, _ in devices]
         if levels != self._levels:
             self._levels = levels
             for action in self._battery_actions:
@@ -82,21 +92,39 @@ class TrayIcon(QSystemTrayIcon):
             self.menu.insertActions(first, self._battery_actions)
             self.setToolTip("\n".join([self._title, *(f"{name}: {level}%" for name, level in levels)]))
 
-        for serial, name, level in devices:
+        for serial, name, level, kind in devices:
             if level > LOW_BATTERY:
                 self._low.discard(serial)
             elif serial not in self._low:
                 self._low.add(serial)
                 self.showMessage("Battery low", f"{name} is at {level}%",
                                  QSystemTrayIcon.MessageIcon.Warning, 10000)
+                effect = self._audio_effects.get(kind)
+                if self._audio_enabled and effect is not None:
+                    effect.play()
+
+    def setLowBatteryAudio(self, enabled: bool) -> None:
+        """Enable or disable category-specific audio warnings at runtime."""
+        self._audio_enabled = bool(enabled)
+        if self._audio_enabled and not self._audio_effects:
+            for kind, filename in LOW_BATTERY_AUDIO.items():
+                effect = QSoundEffect(self)
+                effect.setSource(QUrl.fromLocalFile(str(AUDIO_DIR / filename)))
+                effect.setLoopCount(1)
+                self._audio_effects[kind] = effect
+
+    def _on_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        """Handle activation events for the system tray icon."""
+        if reason == QSystemTrayIcon.ActivationReason.Trigger:
+            toggle_window(self.window)
 
 
 def create_tray(app: QApplication, window: QWindow, check_updates: Callable[[], None] | None = None,
-                devices: DictListModel | None = None) -> TrayIcon | None:
+                devices: DictListModel | None = None, low_battery_audio: bool = False) -> TrayIcon | None:
     """Show a tray icon and keep running when the window is closed; None without a system tray."""
     if not QSystemTrayIcon.isSystemTrayAvailable():
         return None
-    tray = TrayIcon(app, window, check_updates)
+    tray = TrayIcon(app, window, check_updates, low_battery_audio=low_battery_audio)
     if devices is not None:
         tray.watch(devices)
     tray.show()

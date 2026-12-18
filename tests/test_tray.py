@@ -1,7 +1,7 @@
 from PySide6.QtGui import QWindow
 
 from olhclient.core.listmodel import DictListModel
-from olhclient.tray import TrayIcon, show_window, toggle_window
+from olhclient.tray import AUDIO_DIR, LOW_BATTERY_AUDIO, TrayIcon, show_window, toggle_window
 
 
 def test_menu_has_show_and_quit(qapp):
@@ -42,12 +42,13 @@ def test_toggle_hides_and_shows(qapp):
 
 def test_battery_levels_in_menu_and_tooltip(qapp):
     tray = TrayIcon(qapp, QWindow())
-    tray.set_batteries([("SE", "SCIMITAR ELITE SE", 80), ("RX", "SLIPSTREAM", -1), ("HS", "VIRTUOSO MAX", 40)])
+    tray.set_batteries([("SE", "SCIMITAR ELITE SE", 80, "mouse"), ("RX", "SLIPSTREAM", -1, "dongle"),
+                        ("HS", "VIRTUOSO MAX", 40, "headset")])
     texts = [a.text() for a in tray.menu.actions() if not a.isSeparator()]
     assert texts == ["SCIMITAR ELITE SE: 80%", "VIRTUOSO MAX: 40%", "Show", "Quit"]
     assert not tray.menu.actions()[0].isEnabled()
     assert tray.toolTip().splitlines()[1:] == ["SCIMITAR ELITE SE: 80%", "VIRTUOSO MAX: 40%"]
-    tray.set_batteries([("SE", "SCIMITAR ELITE SE", 79)])
+    tray.set_batteries([("SE", "SCIMITAR ELITE SE", 79, "mouse")])
     assert [a.text() for a in tray.menu.actions() if not a.isSeparator()] == ["SCIMITAR ELITE SE: 79%", "Show", "Quit"]
     tray.set_batteries([])
     assert [a.text() for a in tray.menu.actions() if not a.isSeparator()] == ["Show", "Quit"]
@@ -59,15 +60,48 @@ def test_low_battery_is_notified_once(qapp, monkeypatch):
     shown = []
     monkeypatch.setattr(tray, "showMessage", lambda title, text, *args: shown.append(text))
     for level in (20, 15, 14, 10, 30, 12):
-        tray.set_batteries([("SE", "SCIMITAR ELITE SE", level)])
+        tray.set_batteries([("SE", "SCIMITAR ELITE SE", level, "mouse")])
     assert shown == ["SCIMITAR ELITE SE is at 15%", "SCIMITAR ELITE SE is at 12%"]
+
+
+def test_low_battery_audio_alerts_match_device_kind(qapp, monkeypatch):
+    class FakeSoundEffect:
+        def __init__(self, parent):
+            self.source = None
+            self.plays = 0
+
+        def setSource(self, source):
+            self.source = source.toLocalFile()
+
+        def setLoopCount(self, count):
+            pass
+
+        def play(self):
+            self.plays += 1
+
+    monkeypatch.setattr("olhclient.tray.QSoundEffect", FakeSoundEffect)
+    tray = TrayIcon(qapp, QWindow(), low_battery_audio=True)
+    monkeypatch.setattr(tray, "showMessage", lambda *args: None)
+
+    assert {kind: effect.source for kind, effect in tray._audio_effects.items()} == {
+        kind: str(AUDIO_DIR / filename) for kind, filename in LOW_BATTERY_AUDIO.items()
+    }
+    for serial, product, kind in (("HS", "VIRTUOSO MAX", "headset"), ("M", "MOUSE", "mouse"),
+                                  ("K", "KEYBOARD", "keyboard")):
+        tray.set_batteries([(serial, product, 15, kind)])
+        tray.set_batteries([(serial, product, 14, kind)])
+    assert [effect.plays for effect in tray._audio_effects.values()] == [1, 1, 1]
+
+    tray.set_batteries([("HS", "VIRTUOSO MAX", 30, "headset")])
+    tray.set_batteries([("HS", "VIRTUOSO MAX", 12, "headset")])
+    assert tray._audio_effects["headset"].plays == 2
 
 
 def test_watch_follows_the_device_list(qapp):
     tray = TrayIcon(qapp, QWindow())
-    devices = DictListModel(("serial", "product", "battery"))
+    devices = DictListModel(("serial", "product", "battery", "kind"))
     tray.watch(devices)
-    devices.set_items([{"serial": "SE", "product": "SCIMITAR ELITE SE", "battery": 90}])
+    devices.set_items([{"serial": "SE", "product": "SCIMITAR ELITE SE", "battery": 90, "kind": "mouse"}])
     assert tray.menu.actions()[0].text() == "SCIMITAR ELITE SE: 90%"
-    devices.set_items([{"serial": "SE", "product": "SCIMITAR ELITE SE", "battery": 85}])
+    devices.set_items([{"serial": "SE", "product": "SCIMITAR ELITE SE", "battery": 85, "kind": "mouse"}])
     assert tray.menu.actions()[0].text() == "SCIMITAR ELITE SE: 85%"

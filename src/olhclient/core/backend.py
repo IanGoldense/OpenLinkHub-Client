@@ -29,7 +29,7 @@ from olhclient.keychron.protocol import KeychronClient
 
 log = logging.getLogger(__name__)
 
-DEVICE_ROLES = ("serial", "product", "name", "thumbnail", "battery")
+DEVICE_ROLES = ("serial", "product", "name", "thumbnail", "battery", "kind")
 RECEIVER_THUMBNAIL = QML_DIR / "images" / "slipstream.svg"
 KIND_ORDER = list(DeviceKind)
 
@@ -180,6 +180,7 @@ class Backend(QObject):
                 "name": self._modules[serial].name if self._modules[serial].layout.views else info.kind.title,
                 "thumbnail": self._thumbnails[serial],
                 "battery": result["battery"].get(serial, -1),
+                "kind": info.kind.value,
             }
             for serial, info in sorted(self._infos.items(), key=lambda kv: self._order(kv[0]))
             if serial in self._modules
@@ -191,6 +192,7 @@ class Backend(QObject):
                 "name": "Slipstream receiver",
                 "thumbnail": file_url(RECEIVER_THUMBNAIL),
                 "battery": -1,
+                "kind": DeviceKind.DONGLE.value,
             }
             for serial, product in sorted(self._receivers.items())
         ]
@@ -220,6 +222,7 @@ class Backend(QObject):
                 "name": device.board.title if device.board else "Keychron keyboard",
                 "thumbnail": file_url(kind_icon(DeviceKind.KEYBOARD)),
                 "battery": -1,
+                "kind": DeviceKind.KEYBOARD.value,
             }
             for serial, device in sorted(self._keychron.items())
         ]
@@ -230,6 +233,7 @@ class Backend(QObject):
                 "name": DeviceKind.GPU.title,
                 "thumbnail": file_url(kind_icon(DeviceKind.GPU)),
                 "battery": -1,
+                "kind": DeviceKind.GPU.value,
             }
             for serial, device in sorted(self._gpus.items())
         ]
