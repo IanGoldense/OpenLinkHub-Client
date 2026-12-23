@@ -55,14 +55,23 @@ ApplicationWindow {
         : receiver ? receiver.product + " — " + backend.brand : backend.brand
     color: Theme.window
 
+    onClosing: function(close) {
+        if (backend.firmwareInstaller && backend.firmwareInstaller.active)
+            close.accepted = false
+    }
+
     header: TopBar {
+        id: topBar
         backend: window.backend
         updater: window.updater
         page: window.page
         hasConfig: window.config !== null
         onPageSelected: page => window.page = page
     }
-    footer: StatusBar { backend: window.backend }
+    footer: StatusBar {
+        backend: window.backend
+        onFirmwareRequested: serial => topBar.openFirmware(serial)
+    }
 
     Connections {
         target: window.backend
@@ -259,6 +268,8 @@ ApplicationWindow {
     UpdateDialog {
         anchors.centerIn: parent
         updater: window.updater
+        visible: window.updater !== null && window.updater.dialogOpen
+                 && !(window.backend.firmwareInstaller && window.backend.firmwareInstaller.active)
     }
 
     Toast {

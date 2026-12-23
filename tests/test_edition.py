@@ -34,8 +34,9 @@ def test_editions_differ():
 
 # -- packaging ----------------------------------------------------------------
 
-#: manifest lines that may differ between the editions: header comment, app id, permissions
-EDITION_LINES = ("app-id:", "--device=all", "--filesystem=/opt/OpenLinkHub/certificates:ro")
+#: Manifest lines that may differ: app ID, permissions and the firmware web runtime.
+EDITION_LINES = ("app-id:", "--device=all", "--filesystem=/opt/OpenLinkHub/certificates:ro",
+                 "BASEAPP_REMOVE_WEBENGINE", "rm -rf /app/share/locale")
 
 
 def _shared_lines(manifest: Path) -> list[str]:
@@ -49,7 +50,9 @@ def test_one_manifest_per_edition_and_otherwise_equal():
         text = manifest.read_text()
         edition = EDITIONS[key]
         assert f"app-id: {edition.app_id}\n" in text
-        assert ("--device=all" in text) == (edition.keychron or edition.gpu)
+        assert ("--device=all" in text) == (edition.openlinkhub or edition.keychron or edition.gpu)
+        assert ("BASEAPP_REMOVE_WEBENGINE" in text) == (not edition.openlinkhub)
+        assert ("/app/translations /app/resources" in text) == (not edition.openlinkhub)
         assert ("/opt/OpenLinkHub/certificates" in text) == edition.openlinkhub
     shared = {key: _shared_lines(manifest) for key, manifest in manifests.items()}
     assert shared["plus"] == shared["openlinkhub"] == shared["devices"]

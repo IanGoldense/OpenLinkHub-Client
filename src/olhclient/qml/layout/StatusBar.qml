@@ -6,6 +6,8 @@ Rectangle {
     id: root
     property var backend
     readonly property var session: backend ? backend.session : null
+    signal firmwareRequested(string serial)
+    readonly property var firmwareUpdate: backend ? backend.firmwareUpdates.find(item => item.serial === backend.selectedSerial) : null
     implicitHeight: 28
     color: Theme.topBar
 
@@ -27,6 +29,17 @@ Rectangle {
             text: "Working…"
             color: Theme.accent
             font.pixelSize: Theme.fontSmall
+        }
+        Text {
+            visible: !!root.firmwareUpdate
+            text: root.firmwareUpdate ? "Firmware " + root.firmwareUpdate.availableVersion + " available" : ""
+            color: Theme.accent
+            font.pixelSize: Theme.fontSmall
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.firmwareRequested(root.firmwareUpdate.serial)
+            }
         }
         Text {
             visible: root.session !== null

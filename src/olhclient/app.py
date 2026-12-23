@@ -7,7 +7,7 @@ import logging
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QProcess, QUrl
+from PySide6.QtCore import QCoreApplication, QProcess, Qt, QUrl
 from PySide6.QtGui import QIcon
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
@@ -71,6 +71,9 @@ def main(argv: list[str] | None = None) -> int:
         config.verify_tls, config.ca_file = False, ""
         overrides["verify_tls"] = overrides["ca_file"] = "--insecure"
 
+    if edition.openlinkhub:
+        # Chromium shares Qt Quick’s rendering context. Load its view only on demand.
+        QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
     QQuickStyle.setStyle("Basic")
     # QApplication (not QGuiApplication): the tray menu is a QMenu.
     app = QApplication(sys.argv[:1])

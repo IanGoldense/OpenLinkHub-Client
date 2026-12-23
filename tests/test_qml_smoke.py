@@ -53,7 +53,7 @@ def test_firmware_update_popup_opens_with_space_for_details(ui, qtbot):
         "installedVersion": "1.5.0",
         "availableVersion": "1.6.28",
         "releaseDate": "2024-05-10",
-        "updaterUrl": "https://www.corsair.com/firmware-updater/index.html#/devices",
+        "updaterUrl": "https://www.corsair.com/firmware-updater/index.html#/",
     }]
     backend.firmwareUpdatesChanged.emit()
     action = window.findChild(QQuickItem, "firmwareAction")
@@ -77,6 +77,32 @@ def test_firmware_update_popup_opens_with_space_for_details(ui, qtbot):
     image = window.grabWindow()
     assert not image.isNull()
     assert image.pixelColor(popup_x + 3, popup_y + 3) != image.pixelColor(10, 10)
+    assert warnings == []
+
+
+def test_firmware_dialog_confirms_physical_device(ui, qtbot, monkeypatch, tmp_path):
+    from olhclient.core import firmware_install
+    from olhclient.core.firmware_hid import FirmwareInterface
+
+    backend, window, warnings = ui
+    monkeypatch.setattr(backend.api, "base_url", "http://localhost:27003")
+    path = tmp_path / "hidraw0"
+    path.touch()
+    target = FirmwareInterface(path, tmp_path / "1-2", tmp_path / "interface", 11011, "M55-1", "M55", [])
+    monkeypatch.setattr(firmware_install, "select_interface", lambda *_: target)
+    backend._firmware_updates = [{"serial": "M55-1", "productId": "11011", "product": "M55",
+                                  "installedVersion": "1.5.0", "availableVersion": "1.6.28"}]
+    backend.firmwareUpdatesChanged.emit()
+    popup = window.findChild(QObject, "firmwarePopup")
+    popup.openFor("M55-1")
+    settle(qtbot)
+    assert popup.property("visible")
+    assert backend.firmwareInstaller.state == "confirm"
+    assert backend.firmwareInstaller.usbAccess
+    assert "M55-1" in backend.firmwareInstaller.usbDevice
+    popup.close()
+    settle(qtbot)
+    assert backend.firmwareInstaller.state == "idle"
     assert warnings == []
 
 

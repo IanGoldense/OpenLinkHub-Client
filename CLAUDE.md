@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Desktop client (Python, PySide6 + QML) for the [OpenLinkHub](https://github.com/jurkovic-nikola/OpenLinkHub)
 HTTP API, which drives Corsair devices on Linux. The client talks HTTP to OpenLinkHub (default
-`http://127.0.0.1:27003`) and never touches Corsair devices itself. The exception is Keychron
-keyboards with Keychron's ZMK firmware, which the client drives directly over `/dev/hidraw*`
-(`keychron/`), and Gigabyte RGB Fusion 2 graphics cards, driven over `/dev/i2c-*` (`gpu/`).
+`http://127.0.0.1:27003`) for ordinary device controls. Corsair firmware updates run in QtWebEngine
+with a scoped hidraw bridge. The client also drives Keychron keyboards with Keychron's ZMK firmware
+over `/dev/hidraw*` (`keychron/`) and Gigabyte RGB Fusion 2 graphics cards over `/dev/i2c-*` (`gpu/`).
 
 ## Commands
 
@@ -87,16 +87,17 @@ differ per Scimitar generation). Artwork must stay within SVG Tiny 1.2 (what Qt 
 ## Flatpak and releases
 
 Three apps ("editions", `src/olhclient/edition.py`) come from this code: OpenLinkHub Client
-(`openlinkhub`, OpenLinkHub only, the original app id), OpenLinkHub Client Plus (`plus`,
+(`openlinkhub`, Corsair devices, the original app id), OpenLinkHub Client Plus (`plus`,
 OpenLinkHub + Keychron + GPUs) and OpenDeviceHub (`devices`, Keychron and GPUs only: `Backend(api=None)`,
 no macros tab). A Flatpak finds its edition through `FLATPAK_ID`; from source `--edition` picks one, default
 `plus`.
 
 `flatpak/` holds one manifest, desktop file and metainfo per app id (KDE runtime +
-`io.qt.PySide.BaseApp`; the cleanup drops QtWebEngine, numpy and LLVM), `python-dependencies.json`
+`io.qt.PySide.BaseApp`; the cleanup keeps QtWebEngine for Corsair firmware updates and drops
+numpy and LLVM), `python-dependencies.json`
 (httpx wheels with sha256; keep in sync with `pyproject.toml`) and the launcher. The manifests may
-only differ in app id and permissions (`tests/test_edition.py` checks; only the Keychron/GPU editions
-get `--device=all`). Release notes live only in the OpenLinkHub Client metainfo;
+only differ in app id, permissions and firmware web runtime cleanup (`tests/test_edition.py` checks; all editions need hidraw or I2C
+access via `--device=all`). Release notes live only in the OpenLinkHub Client metainfo;
 `flatpak/copy_releases.py` copies them into the others at build time. The app is copied to
 `/app/share/olh-client` and started with `python3 -m olhclient`. `flatpak/build-and-run.sh
 [edition]` builds and runs one locally; `flatpak/edition.sh` maps editions to ids and bundles.

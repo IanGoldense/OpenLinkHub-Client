@@ -11,6 +11,7 @@ from olhclient.api.client import RECEIVER_PRODUCTS, ApiClient, ApiError
 from olhclient.api.models import DeviceInfo, DeviceKind, DeviceState, ReceiverState
 from olhclient.core.artwork import lit, zone_colors
 from olhclient.core.firmware import CorsairFirmwareCatalog
+from olhclient.core.firmware_install import FirmwareInstaller
 from olhclient.core.gpu import GpuSession
 from olhclient.core.keychron import KeychronSession
 from olhclient.core.listmodel import DictListModel
@@ -104,6 +105,9 @@ class Backend(QObject):
         self._gpus: dict[str, GpuDevice] = {}
         self._gpus_scanned = False
         self._firmware_catalog = firmware_catalog
+        self._firmware_installer = FirmwareInstaller(api, self.worker, self) if api is not None else None
+        if self._firmware_installer is not None:
+            self._firmware_installer.finished.connect(self._firmware_install_finished)
         self._firmware_updates: list[dict[str, str]] = []
         self._firmware_checking = False
         self._firmware_checked = False
@@ -143,6 +147,10 @@ class Backend(QObject):
             self._firmware_timer.start()
 
     def close(self) -> None:
+        self._timer.stop()
+        self._firmware_timer.stop()
+        if self._firmware_installer is not None:
+            self._firmware_installer.shutdown()
         if self._firmware_catalog is not None:
             self._firmware_catalog.close()
 
@@ -153,6 +161,8 @@ class Backend(QObject):
 
     @Slot()
     def refresh(self) -> None:
+        if self._firmware_installer is not None and self._firmware_installer.active:
+            return
         self._scan_gpus()
         self._scan_keychron()
         if self.api is None or self._refreshing or self._auth_required:
@@ -479,15 +489,17 @@ class Backend(QObject):
 
     @Slot()
     def checkFirmware(self) -> None:
-        if self.api is None or self._firmware_catalog is None or self._firmware_checking:
+        if (self.api is None or self._firmware_catalog is None or self._firmware_checking
+                or self._firmware_installer.active):
             return
         self._firmware_checking = True
         self.firmwareCheckingChanged.emit()
 
+        sources = [(serial, info.product, False) for serial, info in self._infos.items()]
+        sources.extend((serial, product, True) for serial, product in self._receivers.items())
+
         def check() -> list[dict[str, str]]:
             devices = []
-            sources = [(serial, info.product, False) for serial, info in self._infos.items()]
-            sources.extend((serial, product, True) for serial, product in self._receivers.items())
             for serial, product, is_receiver in sources:
                 try:
                     device = (self.api.get_receiver(serial) if is_receiver
@@ -501,6 +513,26 @@ class Backend(QObject):
 
         self.worker.submit(check, on_done=self._firmware_checked_result,
                            on_error=self._firmware_check_failed, owner=self)
+
+    @Slot(str)
+    def prepareFirmware(self, serial: str) -> None:
+        if self._firmware_installer is None or self._firmware_checking:
+            return
+        update = next((item for item in self._firmware_updates if item["serial"] == serial), None)
+        if update is not None:
+            self._firmware_installer.prepare(update)
+
+    def _firmware_install_finished(self, serial: str, verified: bool) -> None:
+        if verified:
+            self._firmware_updates = [item for item in self._firmware_updates if item["serial"] != serial]
+            self.firmwareUpdatesChanged.emit()
+            # A firmware update can change the feature set. Rediscover the updated
+            # device instead of keeping controllers constructed from its old state.
+            self._modules.pop(serial, None)
+            if isinstance(self._session, DeviceSession) and self._session.serial == serial:
+                self._set_session(None)
+        self._firmware_checked = False  # check again when the devices have returned
+        self.refresh()
 
     def _firmware_checked_result(self, updates: list[dict[str, str]]) -> None:
         self._firmware_checking = False
@@ -621,6 +653,10 @@ class Backend(QObject):
     @Property(QObject, constant=True)
     def devices(self) -> DictListModel:
         return self._devices
+
+    @Property("QVariant", constant=True)
+    def firmwareInstaller(self):
+        return self._firmware_installer
 
     @Property("QVariantList", notify=firmwareUpdatesChanged)
     def firmwareUpdates(self) -> list[dict[str, str]]:

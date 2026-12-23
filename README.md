@@ -12,8 +12,8 @@ LED hubs, AIO coolers and more. Like OpenLinkHub's own pages, it shows what each
 read from the device data. Devices with artwork (the Scimitar family, for now) get clickable
 buttons on a picture of the device; everything else gets the same controls without the picture.
 
-For Corsair devices the client only talks to OpenLinkHub's HTTP API. It needs no USB access or
-root rights, and OpenLinkHub itself stays untouched.
+The client controls Corsair device settings through OpenLinkHub's HTTP API. Firmware updates use
+Corsair's official updater inside the client with direct, unprivileged USB HID access.
 
 The same interface also drives **non-Corsair devices**, which OpenLinkHub does not support, by
 talking to them directly. That part is released on its own as **OpenDeviceHub** (and together with
@@ -62,6 +62,9 @@ What a device gets depends on what OpenLinkHub reports for it.
 - **Slipstream receiver**: the USB dongle gets its own page, like the receiver card in iCUE's
   Device Settings. It shows the firmware, the paired devices and the USB receiver polling rate,
   which applies to every device on the dongle.
+- **Device firmware**: the client checks Corsair’s firmware catalog and reports available updates
+  per device. Install them inside the app with live upload and flashing status, followed by version
+  verification. See [Device firmware updates](#device-firmware-updates).
 - **Open in OpenLinkHub**: every device page links to OpenLinkHub's own page for the device, for
   what the client does not cover.
 - **Login** for OpenLinkHub instances with dashboard authentication enabled.
@@ -83,6 +86,38 @@ What a device gets depends on what OpenLinkHub reports for it.
 | ![Fans and pumps on a Commander Core](docs/screenshots/fans.png) | ![Lighting](docs/screenshots/lighting.png) |
 | **Slipstream receiver** | **Macros** |
 | ![Slipstream receiver](docs/screenshots/slipstream-receiver.png) | ![Editing a macro: keys, delays, a mouse move and text](docs/screenshots/macros.png) |
+
+## Device firmware updates
+
+Open **Check firmware** in the top bar, or use the firmware notification for the selected device
+in the status bar. Select **Update**, confirm the physical USB device, and follow Corsair’s
+preparation and installation instructions in the embedded updater. The app uses Qt WebEngine
+and a local WebHID bridge, so Firefox users can update devices using the same workflow. It displays
+the actual upload percentage for each firmware transfer and waits for Corsair to finish flashing.
+After any requested reconnection, choose **Finish and verify** to restore OpenLinkHub and check the
+installed version. Updates are performed one physical USB device at a time, including receivers.
+
+Firmware installation requires the device to be attached to the same Linux PC as the client and
+OpenLinkHub. Connect wireless peripherals using their data cable. The client temporarily stops a
+running `OpenLinkHub.service` (system or user service), and restores it after the update. Your
+desktop may prompt for authorization. For a manually launched OpenLinkHub instance, stop it before
+starting the update and launch it again afterwards. Close other programs controlling the device.
+
+The active desktop user needs permission to open the Corsair USB HID interface. If access is denied,
+choose **Grant USB access** in the confirmation dialog and authorize the one-time udev rule
+installation. If your desktop lacks a PolicyKit agent, install the provided rule manually on the
+host with the following commands. Then unplug and reconnect the device.
+
+```sh
+sudo install -m 644 udev/70-corsair-firmware-hidraw.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules
+sudo udevadm trigger
+```
+
+For finer-grained permissions, add `ATTRS{idProduct}=="xxxx"` for the USB product IDs of the devices
+being updated. Corsair also provides a [Linux HID permissions guide](https://www.corsair.com/us/en/explorer/gamer/corsair-firmware-update-utility/how-to-use-the-corsair-firmware-update-utility-on-linux/).
+The firmware-enabled Flatpaks include Qt WebEngine. Source installations using distribution Qt
+packages need the Qt WebEngine and Qt WebChannel QML modules.
 
 ## Supported Corsair devices
 
@@ -204,10 +239,11 @@ by side.
 | **OpenLinkHub Client Plus** | Corsair devices through OpenLinkHub, and non-Corsair devices | `OpenLinkHub-Client-Plus-vX.Y.Z.flatpak` | `io.github.mdmatthias.OpenLinkHub-Client-Plus` |
 | **OpenDeviceHub** | Non-Corsair devices only (so far Keychron keyboards and Gigabyte graphics cards); no OpenLinkHub needed | `OpenDeviceHub-vX.Y.Z.flatpak` | `io.github.mdmatthias.OpenDeviceHub` |
 
-OpenLinkHub Client needs no device access at all. The other two talk to non-Corsair devices
-directly (Keychron keyboards over `/dev/hidraw*`, graphics cards over `/dev/i2c-*`), so their
-Flatpaks have `--device=all` (Flatpak has no narrower permission for it); Keychron keyboards need
-the [udev rule](#keychron-keyboards), graphics cards [the i2c group](#graphics-cards). From source, `--edition openlinkhub|plus|devices`
+The Flatpaks have `--device=all` for direct HID firmware access, Keychron keyboards, or graphics
+cards (Flatpak has no narrower hidraw permission). Corsair firmware updates may need the
+[firmware udev rule](#device-firmware-updates), Keychron keyboards need their
+[udev rule](#keychron-keyboards), and graphics cards need [the i2c group](#graphics-cards).
+From source, `--edition openlinkhub|plus|devices`
 picks one; the default is everything (`plus`).
 
 ### Flatpak (recommended)

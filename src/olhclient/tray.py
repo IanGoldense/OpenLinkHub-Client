@@ -60,10 +60,12 @@ class TrayIcon(QSystemTrayIcon):
         # QMenu cannot take a non-widget parent, so the tray keeps the reference.
         self.menu = QMenu()
         self.menu.addAction("Show", lambda: show_window(window))
+        self._update_action = None
         if check_updates is not None:
-            self.menu.addAction("Check for Updates", lambda: (show_window(window), check_updates()))
+            self._update_action = self.menu.addAction("Check for Updates", lambda: (show_window(window), check_updates()))
+        self._firmware_installer = None
         self.menu.addSeparator()
-        self.menu.addAction("Quit", app.quit)
+        self._quit_action = self.menu.addAction("Quit", app.quit)
         self.setContextMenu(self.menu)
         self.activated.connect(self._on_activated)
 
@@ -79,6 +81,17 @@ class TrayIcon(QSystemTrayIcon):
 
     def watch_firmware(self, backend) -> None:
         """Show a desktop notification when a new device firmware update is found."""
+        installer = getattr(backend, "firmwareInstaller", None)
+        if installer is not None:
+            self._firmware_installer = installer
+
+            def changed() -> None:
+                self._quit_action.setEnabled(not installer.active)
+                if self._update_action is not None:
+                    self._update_action.setEnabled(not installer.active)
+
+            installer.changed.connect(changed)
+            changed()
         backend.firmwareUpdateFound.connect(
             lambda product, version: self.showMessage(
                 "Device firmware update available", f"{product}: version {version} is available",
@@ -125,7 +138,10 @@ class TrayIcon(QSystemTrayIcon):
     def _on_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         """Handle activation events for the system tray icon."""
         if reason == QSystemTrayIcon.ActivationReason.Trigger:
-            toggle_window(self.window)
+            if self._firmware_installer is not None and self._firmware_installer.active:
+                show_window(self.window)
+            else:
+                toggle_window(self.window)
 
 
 def create_tray(app: QApplication, window: QWindow, check_updates: Callable[[], None] | None = None,

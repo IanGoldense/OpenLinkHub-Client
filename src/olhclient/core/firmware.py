@@ -11,7 +11,7 @@ import httpx
 CORSAIR_VID = 0x1B1C
 CORSAIR_METADATA_BASE = "https://www.corsair.com/firmware-storage/firmware/public/"
 CORSAIR_MAPPING_URL = urljoin(CORSAIR_METADATA_BASE, "mapping.json")
-CORSAIR_UPDATER_URL = "https://www.corsair.com/firmware-updater/index.html#/devices"
+CORSAIR_UPDATER_URL = "https://www.corsair.com/firmware-updater/index.html#/"
 _VERSION = re.compile(r"(?<!\d)v?(\d+(?:\.\d+)+)")
 
 
@@ -91,6 +91,7 @@ class CorsairFirmwareCatalog:
 
             updates.append({
                 "serial": str(device.get("serial") or ""),
+                "productId": str(entry["usb-pid"]),
                 "product": str(device.get("product") or entry.get("model-name") or "Corsair device"),
                 "installedVersion": installed,
                 "availableVersion": latest,

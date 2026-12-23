@@ -23,21 +23,20 @@ finish-args:
   - --talk-name=org.freedesktop.Flatpak
   # OpenLinkHub's self-signed certificate, for ca_file in config.toml
   - --filesystem=/opt/OpenLinkHub/certificates:ro
-  # Keychron keyboards are driven over /dev/hidraw* (there is no narrower device permission)
+  # Keychron keyboards and Corsair firmware updates use /dev/hidraw*
   - --device=all
 
-# The PySide base app ships QtWebEngine, numpy and the shiboken generator (LLVM); the client needs
-# none of them. cleanup-BaseApp.sh drops what these variables ask for, the rest goes by hand.
+# Keep QtWebEngine and its resources for in-app Corsair firmware updates.
+# Drop numpy and the shiboken generator (LLVM), which are unused.
 build-options:
   env:
-    BASEAPP_REMOVE_WEBENGINE: '1'
     BASEAPP_DISABLE_NUMPY: '1'
 cleanup-commands:
   - /app/cleanup-BaseApp.sh
   - rm -f /app/cleanup-BaseApp.sh
   - pip3 uninstall -y shiboken6_generator pyopengl
   - rm -f /app/lib/libLLVM*.so* /app/lib/libclang*.so*
-  - rm -rf /app/share/locale /app/translations /app/resources
+  - rm -rf /app/share/locale
 
 modules:
   - python-dependencies.json

@@ -1,0 +1,3 @@
+# Allow the active local desktop user to access Corsair HID devices for firmware updates.
+# OpenLinkHub Client only opens vendor-defined firmware interfaces on the selected USB port.
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1b1c", TAG+="uaccess"
