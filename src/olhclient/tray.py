@@ -77,6 +77,15 @@ class TrayIcon(QSystemTrayIcon):
         devices.dataChanged.connect(changed)
         changed()
 
+    def watch_firmware(self, backend) -> None:
+        """Show a desktop notification when a new device firmware update is found."""
+        backend.firmwareUpdateFound.connect(
+            lambda product, version: self.showMessage(
+                "Device firmware update available", f"{product}: version {version} is available",
+                QSystemTrayIcon.MessageIcon.Information, 10000,
+            )
+        )
+
     def set_batteries(self, devices: list[tuple[str, str, int, str]]) -> None:
         """``(serial, name, level, kind)`` per device; negative levels are left out."""
         devices = [(serial, name, level, kind) for serial, name, level, kind in devices if level >= 0]

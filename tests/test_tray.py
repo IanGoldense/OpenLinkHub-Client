@@ -105,3 +105,19 @@ def test_watch_follows_the_device_list(qapp):
     assert tray.menu.actions()[0].text() == "SCIMITAR ELITE SE: 90%"
     devices.set_items([{"serial": "SE", "product": "SCIMITAR ELITE SE", "battery": 85, "kind": "mouse"}])
     assert tray.menu.actions()[0].text() == "SCIMITAR ELITE SE: 85%"
+
+
+def test_firmware_update_emits_tray_notification(qapp, monkeypatch):
+    from PySide6.QtCore import QObject, Signal
+
+    class Backend(QObject):
+        firmwareUpdateFound = Signal(str, str)
+
+    backend = Backend()
+    tray = TrayIcon(qapp, QWindow())
+    shown = []
+    monkeypatch.setattr(tray, "showMessage", lambda title, text, *args: shown.append((title, text)))
+    tray.watch_firmware(backend)
+    backend.firmwareUpdateFound.emit("M55", "1.6.28")
+
+    assert shown == [("Device firmware update available", "M55: version 1.6.28 is available")]

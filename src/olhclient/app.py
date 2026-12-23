@@ -18,6 +18,7 @@ from olhclient.api.client import ApiClient
 from olhclient.config import Config, default_path
 from olhclient.core.backend import Backend
 from olhclient.core.config_editor import ConfigEditor
+from olhclient.core.firmware import CorsairFirmwareCatalog
 from olhclient.core.session import QML_DIR
 from olhclient.core.updater import Updater
 from olhclient.devices.registry import Registry
@@ -81,7 +82,9 @@ def main(argv: list[str] | None = None) -> int:
     api = ApiClient(config.base_url, origin=config.origin or None, verify=config.verify) if edition.openlinkhub else None
     backend = Backend(api, Registry.discover(), poll_interval=config.poll_interval,
                       keychron_scan=scan_keychron if edition.keychron else None,
-                      gpu_scan=scan_gpus if edition.gpu else None, brand=edition.brand)
+                      gpu_scan=scan_gpus if edition.gpu else None,
+                      firmware_catalog=CorsairFirmwareCatalog() if edition.openlinkhub else None,
+                      brand=edition.brand)
     updater = Updater(edition=edition)
     editor = ConfigEditor(config_path, openlinkhub=edition.openlinkhub, overrides=overrides,
                           apply=lambda saved: (backend.set_poll_interval(saved.poll_interval),
@@ -94,6 +97,8 @@ def main(argv: list[str] | None = None) -> int:
     window = engine.rootObjects()[0]
     tray = create_tray(app, window, updater.check, backend.devices,
                       low_battery_audio=config.low_battery_audio)
+    if tray is not None:
+        tray.watch_firmware(backend)
     if config.start_minimized and tray is None:
         window.showMinimized()  # no tray to restore a hidden window from
     backend.start()
@@ -102,6 +107,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return app.exec()
     finally:
+        backend.close()
         if api is not None:
             api.close()
 

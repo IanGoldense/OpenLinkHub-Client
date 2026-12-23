@@ -3,8 +3,10 @@
 import pytest
 
 from olhclient.api.client import ApiError
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QObject, Qt, QUrl
 from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuick import QQuickItem
+from PySide6.QtTest import QTest
 from PySide6.QtQuickControls2 import QQuickStyle
 
 from olhclient.core.backend import Backend
@@ -39,6 +41,42 @@ def test_main_window_loads_without_warnings(ui, qtbot):
     backend.refresh()
     settle(qtbot)
     assert backend.session is not None
+    assert warnings == []
+
+
+def test_firmware_update_popup_opens_with_space_for_details(ui, qtbot):
+    backend, window, warnings = ui
+    backend.refresh()
+    backend._firmware_updates = [{
+        "serial": "M55-1",
+        "product": "M55",
+        "installedVersion": "1.5.0",
+        "availableVersion": "1.6.28",
+        "releaseDate": "2024-05-10",
+        "updaterUrl": "https://www.corsair.com/firmware-updater/index.html#/devices",
+    }]
+    backend.firmwareUpdatesChanged.emit()
+    action = window.findChild(QQuickItem, "firmwareAction")
+    popup = window.findChild(QObject, "firmwarePopup")
+    assert action is not None and popup is not None
+
+    click_position = action.mapToScene(action.boundingRect().center()).toPoint()
+    QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=click_position)
+    qtbot.wait(50)
+
+    assert popup.property("visible")
+    assert popup.property("height") >= 200
+    popup_x = int(popup.property("x"))
+    popup_y = int(popup.property("y"))
+    popup_width = int(popup.property("width"))
+    popup_height = int(popup.property("height"))
+    assert 0 <= popup_x < window.width()
+    assert 0 <= popup_y < window.height()
+    assert popup_x + popup_width <= window.width()
+    assert popup_y + popup_height <= window.height()
+    image = window.grabWindow()
+    assert not image.isNull()
+    assert image.pixelColor(popup_x + 3, popup_y + 3) != image.pixelColor(10, 10)
     assert warnings == []
 
 

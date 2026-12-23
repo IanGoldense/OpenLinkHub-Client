@@ -10,6 +10,7 @@ from PySide6.QtCore import QObject, Property, QTimer, Signal, Slot
 from olhclient.api.client import RECEIVER_PRODUCTS, ApiClient, ApiError
 from olhclient.api.models import DeviceInfo, DeviceKind, DeviceState, ReceiverState
 from olhclient.core.artwork import lit, zone_colors
+from olhclient.core.firmware import CorsairFirmwareCatalog
 from olhclient.core.gpu import GpuSession
 from olhclient.core.keychron import KeychronSession
 from olhclient.core.listmodel import DictListModel
@@ -59,6 +60,9 @@ class Backend(QObject):
     temperatureCreated = Signal(str)
     temperatureSavingChanged = Signal()
     notify = Signal(str, bool)
+    firmwareUpdatesChanged = Signal()
+    firmwareCheckingChanged = Signal()
+    firmwareUpdateFound = Signal(str, str)
 
     def __init__(self, api: ApiClient | None, registry: Registry, *, poll_interval: float = 5.0,
                  worker: Worker | None = None,
@@ -67,6 +71,7 @@ class Backend(QObject):
                  gpu_scan: Callable[[], dict[str, GpuDevice]] | None = None,
                  gpu_connect: Callable[[GpuDevice], Fusion2Gpu] = connect_gpu,
                  gpu_store: LightingStore | None = None,
+                 firmware_catalog: CorsairFirmwareCatalog | None = None,
                  brand: str = "OpenLinkHub",
                  parent: QObject | None = None):
         """``api`` None leaves OpenLinkHub out (OpenDeviceHub); ``keychron_scan`` finds Keychron
@@ -98,6 +103,10 @@ class Backend(QObject):
         self._gpu_store = gpu_store or LightingStore()
         self._gpus: dict[str, GpuDevice] = {}
         self._gpus_scanned = False
+        self._firmware_catalog = firmware_catalog
+        self._firmware_updates: list[dict[str, str]] = []
+        self._firmware_checking = False
+        self._firmware_checked = False
         # a Keychron keyboard or graphics card is being opened
         self._opening_direct = False
         # OpenLinkHub answered (or failed) once: until then a scan does not pick a keyboard to show,
@@ -123,10 +132,19 @@ class Backend(QObject):
         self._timer = QTimer(self)
         self._timer.setInterval(int(poll_interval * 1000))
         self._timer.timeout.connect(self.refresh)
+        self._firmware_timer = QTimer(self)
+        self._firmware_timer.setInterval(6 * 60 * 60 * 1000)
+        self._firmware_timer.timeout.connect(self.checkFirmware)
 
     def start(self) -> None:
         self.refresh()
         self._timer.start()
+        if self._firmware_catalog is not None:
+            self._firmware_timer.start()
+
+    def close(self) -> None:
+        if self._firmware_catalog is not None:
+            self._firmware_catalog.close()
 
     def set_poll_interval(self, seconds: float) -> None:
         self._timer.setInterval(int(seconds * 1000))
@@ -203,6 +221,10 @@ class Backend(QObject):
         ]
         self._olh_items = device_items
         self._publish()
+
+        if not self._firmware_checked:
+            self._firmware_checked = True
+            self.checkFirmware()
 
         if isinstance(self._session, (KeychronSession, GpuSession)):
             pass  # the Keychron scan looks after keyboards; a card stays
@@ -455,6 +477,49 @@ class Backend(QObject):
     def _report_error(self, exc: Exception) -> None:
         self.notify.emit(getattr(exc, "message", None) or str(exc), True)
 
+    @Slot()
+    def checkFirmware(self) -> None:
+        if self.api is None or self._firmware_catalog is None or self._firmware_checking:
+            return
+        self._firmware_checking = True
+        self.firmwareCheckingChanged.emit()
+
+        def check() -> list[dict[str, str]]:
+            devices = []
+            sources = [(serial, info.product, False) for serial, info in self._infos.items()]
+            sources.extend((serial, product, True) for serial, product in self._receivers.items())
+            for serial, product, is_receiver in sources:
+                try:
+                    device = (self.api.get_receiver(serial) if is_receiver
+                              else self.api.get_device(serial))
+                except ApiError:
+                    continue
+                device.setdefault("serial", serial)
+                device.setdefault("product", product)
+                devices.append(device)
+            return self._firmware_catalog.check(devices)
+
+        self.worker.submit(check, on_done=self._firmware_checked_result,
+                           on_error=self._firmware_check_failed, owner=self)
+
+    def _firmware_checked_result(self, updates: list[dict[str, str]]) -> None:
+        self._firmware_checking = False
+        self.firmwareCheckingChanged.emit()
+        previous = {(item["serial"], item["availableVersion"]) for item in self._firmware_updates}
+        if updates != self._firmware_updates:
+            self._firmware_updates = updates
+            self.firmwareUpdatesChanged.emit()
+        for item in updates:
+            key = item["serial"], item["availableVersion"]
+            if key not in previous:
+                self.firmwareUpdateFound.emit(item["product"], item["availableVersion"])
+
+    def _firmware_check_failed(self, exc: Exception) -> None:
+        self._firmware_checking = False
+        self.firmwareCheckingChanged.emit()
+        log.warning("Corsair firmware check failed: %s", exc)
+        self.notify.emit("Could not check Corsair firmware updates", True)
+
     def _set_connected(self, connected: bool, status: str) -> None:
         if connected != self._connected:
             self._connected = connected
@@ -556,6 +621,14 @@ class Backend(QObject):
     @Property(QObject, constant=True)
     def devices(self) -> DictListModel:
         return self._devices
+
+    @Property("QVariantList", notify=firmwareUpdatesChanged)
+    def firmwareUpdates(self) -> list[dict[str, str]]:
+        return [dict(update) for update in self._firmware_updates]
+
+    @Property(bool, notify=firmwareCheckingChanged)
+    def firmwareChecking(self) -> bool:
+        return self._firmware_checking
 
     # QVariant, not QObject: None (no OpenLinkHub) would reach QML as an invalid object.
     @Property("QVariant", constant=True)
