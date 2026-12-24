@@ -12,6 +12,7 @@ from olhclient.api.client import ApiClient, ApiError
 from olhclient.api.models import ActionType, DeviceKind, DeviceState, KeyAssignment, valid_profile_name
 from olhclient.core.artwork import lit, zone_colors
 from olhclient.core.features import CONTROLLERS, FeatureController
+from olhclient.core.firmware import installed_firmware
 from olhclient.core.worker import Worker
 from olhclient.devices.base import DeviceModule
 
@@ -42,6 +43,7 @@ class DeviceSession(QObject):
         self.worker = worker
         self.module = module
         self.state = state
+        self._verified_firmware = ""
         self._macros: dict[int, str] = dict(macros or {})
         # names of keyboard/media/mouse actions, for devices whose JSON lacks InputActions (keyboards)
         self._input_names: dict[str, dict[int, str]] = {}
@@ -189,7 +191,13 @@ class DeviceSession(QObject):
 
     @Property(str, notify=stateChanged)
     def firmware(self) -> str:
-        return self.state.firmware
+        return installed_firmware(self.state.product_id, self.state.firmware, self._verified_firmware) or (
+            "unverified" if self.state.firmware else "")
+
+    def set_verified_firmware(self, version: str) -> None:
+        if self._verified_firmware != version:
+            self._verified_firmware = version
+            self.stateChanged.emit()
 
     @Property(bool, constant=True)
     def hasArtwork(self) -> bool:

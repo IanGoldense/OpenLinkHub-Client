@@ -156,6 +156,7 @@ class FirmwareHidBridge(QObject):
     transportError = Signal(str)
     # phase, percent (or -1), human-readable detail from the updater page
     updateStatus = Signal(str, int, str)
+    deviceVersion = Signal(str)
 
     def __init__(self, target: FirmwareInterface, parent: QObject | None = None):
         super().__init__(parent)
@@ -290,6 +291,11 @@ class FirmwareHidBridge(QObject):
             if phase in ("uploading", "flashing", "reconnecting"):
                 self._updating = True
             self.updateStatus.emit(phase, max(-1, min(100, percent)), detail[:400])
+
+    @Slot(str)
+    def reportVersion(self, version: str) -> None:
+        if self._active:
+            self.deviceVersion.emit(version[:40])
 
     def shutdown(self) -> None:
         self._active = False

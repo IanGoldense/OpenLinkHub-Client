@@ -109,6 +109,7 @@ class Backend(QObject):
         if self._firmware_installer is not None:
             self._firmware_installer.finished.connect(self._firmware_install_finished)
         self._firmware_updates: list[dict[str, str]] = []
+        self._verified_firmware: dict[str, str] = {}
         self._firmware_checking = False
         self._firmware_checked = False
         # a Keychron keyboard or graphics card is being opened
@@ -409,6 +410,7 @@ class Backend(QObject):
     def _open_session(self, serial: str, device: dict[str, Any], macros: dict[int, str] | None = None) -> None:
         state = DeviceState.from_json(device, self._infos[serial].kind)
         session = DeviceSession(self.api, self.worker, self._modules[serial], state, macros, self)
+        session.set_verified_firmware(self._verified_firmware.get(serial, ""))
         session.set_charging(self._battery_statuses.get(serial, (-1, False))[1])
         session.message.connect(self.notify)
         session.stateChanged.connect(lambda: self._update_thumbnail(serial, session.thumbnail))
@@ -497,6 +499,7 @@ class Backend(QObject):
 
         sources = [(serial, info.product, False) for serial, info in self._infos.items()]
         sources.extend((serial, product, True) for serial, product in self._receivers.items())
+        verified_firmware = dict(self._verified_firmware)
 
         def check() -> list[dict[str, str]]:
             devices = []
@@ -508,6 +511,8 @@ class Backend(QObject):
                     continue
                 device.setdefault("serial", serial)
                 device.setdefault("product", product)
+                if serial in verified_firmware:
+                    device["verifiedFirmware"] = verified_firmware[serial]
                 devices.append(device)
             return self._firmware_catalog.check(devices)
 
@@ -523,6 +528,13 @@ class Backend(QObject):
             self._firmware_installer.prepare(update)
 
     def _firmware_install_finished(self, serial: str, verified: bool) -> None:
+        target = self._firmware_installer.target
+        if verified and target.get("verifiedFirmware"):
+            self._verified_firmware[serial] = target["verifiedFirmware"]
+        elif serial in self._verified_firmware:
+            self._verified_firmware.pop(serial, None)
+            if isinstance(self._session, DeviceSession) and self._session.serial == serial:
+                self._session.set_verified_firmware("")
         if verified:
             self._firmware_updates = [item for item in self._firmware_updates if item["serial"] != serial]
             self.firmwareUpdatesChanged.emit()
@@ -537,11 +549,11 @@ class Backend(QObject):
     def _firmware_checked_result(self, updates: list[dict[str, str]]) -> None:
         self._firmware_checking = False
         self.firmwareCheckingChanged.emit()
-        previous = {(item["serial"], item["availableVersion"]) for item in self._firmware_updates}
+        previous = {(item["serial"], item["availableVersion"]) for item in self.firmwareUpdates}
         if updates != self._firmware_updates:
             self._firmware_updates = updates
             self.firmwareUpdatesChanged.emit()
-        for item in updates:
+        for item in self.firmwareUpdates:
             key = item["serial"], item["availableVersion"]
             if key not in previous:
                 self.firmwareUpdateFound.emit(item["product"], item["availableVersion"])
@@ -660,6 +672,11 @@ class Backend(QObject):
 
     @Property("QVariantList", notify=firmwareUpdatesChanged)
     def firmwareUpdates(self) -> list[dict[str, str]]:
+        return [dict(update) for update in self._firmware_updates
+                if update.get("status", "update") == "update"]
+
+    @Property("QVariantList", notify=firmwareUpdatesChanged)
+    def firmwareChecks(self) -> list[dict[str, str]]:
         return [dict(update) for update in self._firmware_updates]
 
     @Property(bool, notify=firmwareCheckingChanged)

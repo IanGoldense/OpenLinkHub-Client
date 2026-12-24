@@ -12,12 +12,13 @@ Popup {
     readonly property string step: installer ? installer.state : "idle"
     readonly property bool webActive: step === "web"
     readonly property var updates: backend ? backend.firmwareUpdates : []
+    readonly property var checks: backend ? backend.firmwareChecks : []
     parent: Overlay.overlay
     x: Math.max(8, (parent.width - width) / 2)
     y: Math.max(8, (parent.height - height) / 2)
     width: webActive ? Math.min(1040, parent.width - 32) : 540
     height: webActive ? Math.min(760, parent.height - 32) : step === "idle"
-        ? Math.min(520, 190 + Math.max(1, updates.length) * 82)
+        ? Math.min(520, 190 + Math.max(1, checks.length) * 82)
         : step === "confirm" ? (installer.usbAccess ? 340 : 410)
         : step === "success" ? 240 : 300
     padding: 20
@@ -31,7 +32,7 @@ Popup {
         open()
         if (serial && installer && !installer.active)
             backend.prepareFirmware(serial)
-        else if (!updates.length && backend && !backend.firmwareChecking)
+        else if (!checks.length && backend && !backend.firmwareChecking)
             backend.checkFirmware()
     }
 
@@ -41,7 +42,8 @@ Popup {
             Layout.fillWidth: true
             Text {
                 Layout.fillWidth: true
-                text: root.step === "success" ? "FIRMWARE UPDATE COMPLETE"
+                text: root.step === "success" ? (root.installer.target.status === "verify" || root.installer.target.status === "current"
+                        ? "DEVICE FIRMWARE VERIFIED" : "FIRMWARE UPDATE COMPLETE")
                     : root.step === "error" || root.step === "restoreError" ? "FIRMWARE UPDATE"
                     : "DEVICE FIRMWARE"
                 color: root.step === "success" ? Theme.success : Theme.accent
@@ -65,6 +67,7 @@ Popup {
                 Layout.fillWidth: true
                 text: root.backend && root.backend.firmwareChecking ? "Checking connected devices…"
                     : root.updates.length ? "Select a device to install its available firmware."
+                    : root.checks.length ? "Select a device to check its firmware with Corsair."
                     : "No supported firmware updates found."
                 color: Theme.textDim
                 font.pixelSize: Theme.fontNormal
@@ -75,7 +78,7 @@ Popup {
                 Layout.fillHeight: true
                 clip: true
                 spacing: 6
-                model: root.updates
+                model: root.checks
                 delegate: Rectangle {
                     required property var modelData
                     width: ListView.view.width
@@ -98,7 +101,9 @@ Popup {
                                 elide: Text.ElideRight
                             }
                             Text {
-                                text: "Current " + modelData.installedVersion + "   →   " + modelData.availableVersion
+                                text: modelData.status === "verify" ? "Verify installed version via USB"
+                                    : modelData.status === "current" ? "Current " + modelData.installedVersion + " · Up to date"
+                                    : "Current " + modelData.installedVersion + "   →   " + modelData.availableVersion
                                 color: Theme.accent
                                 font.pixelSize: Theme.fontNormal
                             }
@@ -111,7 +116,7 @@ Popup {
                             }
                         }
                         AccentButton {
-                            text: "Update"
+                            text: modelData.status === "verify" || modelData.status === "current" ? "Verify" : "Update"
                             accent: true
                             enabled: root.installer !== null && !root.backend.firmwareChecking
                             onClicked: root.backend.prepareFirmware(modelData.serial)
@@ -145,8 +150,14 @@ Popup {
             }
             Text {
                 Layout.fillWidth: true
-                text: root.installer && root.installer.target.availableVersion
-                      ? "Installed " + root.installer.target.installedVersion + "   →   " + root.installer.target.availableVersion : ""
+                text: {
+                    const target = root.installer ? root.installer.target : null
+                    if (!target || !target.availableVersion) return ""
+                    if (target.status === "verify" || target.status === "current")
+                        return target.installedVersion ? "Installed " + target.installedVersion
+                            : "Installed firmware version needs a direct USB check"
+                    return "Installed " + target.installedVersion + "   →   " + target.availableVersion
+                }
                 color: Theme.textDim
                 font.pixelSize: Theme.fontNormal
             }
@@ -240,7 +251,8 @@ Popup {
                 }
                 AccentButton {
                     visible: root.step === "confirm" && root.installer.usbAccess
-                    text: "Start update"
+                    text: root.installer && (root.installer.target.status === "verify" || root.installer.target.status === "current")
+                        ? "Open utility" : "Start update"
                     accent: true
                     enabled: root.backend && !root.backend.busy && !root.backend.firmwareChecking
                     onClicked: root.installer.start()

@@ -13,6 +13,8 @@ CORSAIR_METADATA_BASE = "https://www.corsair.com/firmware-storage/firmware/publi
 CORSAIR_MAPPING_URL = urljoin(CORSAIR_METADATA_BASE, "mapping.json")
 CORSAIR_UPDATER_URL = "https://www.corsair.com/firmware-updater/index.html#/"
 _VERSION = re.compile(r"(?<!\d)v?(\d+(?:\.\d+)+)")
+# OpenLinkHub's virtuosomaxW driver reads only the low byte of the build number.
+TRUNCATED_BUILD_PIDS = {0x2A00, 0x2A01}
 
 
 def _version_parts(value: Any) -> tuple[int, ...] | None:
@@ -26,15 +28,35 @@ def _version_parts(value: Any) -> tuple[int, ...] | None:
 def _latest_package(packages: Any) -> dict[str, Any] | None:
     if not isinstance(packages, dict):
         return None
+    # Corsair ranks packages by their revision but advertises the installed
+    # main-chip firmware in provides.application. Ignore component-only packages.
     valid = [package for package in packages.values()
-             if isinstance(package, dict) and _version_parts(package.get("version")) is not None]
+             if isinstance(package, dict)
+             and _version_parts(package.get("version")) is not None
+             and isinstance(package.get("provides"), dict)
+             and _version_parts(package["provides"].get("application")) is not None]
     if not valid:
         return None
     return max(valid, key=lambda package: _version_parts(package.get("version")) or ())
 
 
+def truncated_build(product_id: int, reported: str) -> bool:
+    parts = _version_parts(reported)
+    return product_id in TRUNCATED_BUILD_PIDS and parts is not None and parts[2] < 256
+
+
+def installed_firmware(product_id: int, reported: str, verified: str = "") -> str:
+    """Use a direct device reading when it agrees with the driver's partial version."""
+    if not truncated_build(product_id, reported):
+        return reported
+    parts, actual = _version_parts(reported), _version_parts(verified)
+    if actual and parts[:2] == actual[:2] and parts[2] == actual[2] % 256:
+        return verified
+    return ""
+
+
 class CorsairFirmwareCatalog:
-    """Fetch Corsair's public updater metadata and return available updates only."""
+    """Fetch Corsair's public updater metadata and identify updates or devices to verify."""
 
     def __init__(self, client: httpx.Client | None = None):
         self._client = client or httpx.Client(timeout=10.0, follow_redirects=True)
@@ -72,10 +94,12 @@ class CorsairFirmwareCatalog:
                 continue
             if entry is None:
                 continue
-            installed = str(device.get("firmware") or "").strip()
-            installed_version = _version_parts(installed)
-            if installed_version is None:
+            reported = str(device.get("firmware") or "").strip()
+            if _version_parts(reported) is None:
                 continue
+            product_id = int(entry["usb-pid"])
+            installed = installed_firmware(product_id, reported, str(device.get("verifiedFirmware") or ""))
+            installed_version = _version_parts(installed)
 
             firmware_path = entry.get("firmware-url")
             if not isinstance(firmware_path, str) or not firmware_path:
@@ -84,12 +108,16 @@ class CorsairFirmwareCatalog:
             package = _latest_package(self._json(metadata_url).get("packages"))
             if package is None:
                 continue
-            latest = str(package.get("version", ""))
+            latest = str(package["provides"]["application"])
             latest_version = _version_parts(latest)
-            if latest_version is None or latest_version <= installed_version:
+            if latest_version is None:
+                continue
+            needs_verification = not installed and truncated_build(product_id, reported)
+            has_update = installed_version is not None and latest_version > installed_version
+            if not (needs_verification or has_update or truncated_build(product_id, reported)):
                 continue
 
-            updates.append({
+            item = {
                 "serial": str(device.get("serial") or ""),
                 "productId": str(entry["usb-pid"]),
                 "product": str(device.get("product") or entry.get("model-name") or "Corsair device"),
@@ -97,5 +125,10 @@ class CorsairFirmwareCatalog:
                 "availableVersion": latest,
                 "releaseDate": str(package.get("release-date") or ""),
                 "updaterUrl": CORSAIR_UPDATER_URL,
-            })
+            }
+            if needs_verification:
+                item["status"] = "verify"
+            elif not has_update:
+                item["status"] = "current"
+            updates.append(item)
         return updates

@@ -99,7 +99,7 @@ installed version. Updates are performed one physical USB device at a time, incl
 
 Firmware installation requires the device to be attached to the same Linux PC as the client and
 OpenLinkHub. Connect wireless peripherals using their data cable. The client temporarily stops a
-running `OpenLinkHub.service` (system or user service), and restores it after the update. Your
+running `OpenLinkHub.service` or `openlinkhub.service` (system or user service) and restores it after the update. Your
 desktop may prompt for authorization. For a manually launched OpenLinkHub instance, stop it before
 starting the update and launch it again afterwards. Close other programs controlling the device.
 

@@ -168,6 +168,27 @@
         let previous = '';
         let started = false;
         let lastCritical = 0;
+        let previousVersion = '';
+        function reportHeadsetVersion() {
+            // The selected USB device is scoped by the native bridge. Read the
+            // main headset's Current column, never a package or receiver version.
+            const versions = new Set();
+            for (const label of document.querySelectorAll('.body2.text-left')) {
+                if (label.textContent.trim() !== 'Headset') continue;
+                const row = label.parentElement;
+                const header = row.parentElement.firstElementChild;
+                if (header.children[0]?.textContent.trim() !== 'Module' ||
+                    header.children[1]?.textContent.trim() !== 'Current') continue;
+                const version = row.children[1]?.textContent.trim().match(/^v?(\d+\.\d+\.\d+)$/)?.[1];
+                if (version) versions.add(version);
+            }
+            if (versions.size !== 1) return;
+            const version = [...versions][0];
+            if (version !== previousVersion) {
+                previousVersion = version;
+                bridge.reportVersion(version);
+            }
+        }
         function monitor() {
             const text = document.body?.innerText || '';
             let phase = 'ready', progress = -1, detail = '';
@@ -202,6 +223,7 @@
             if (['uploading', 'flashing', 'reconnecting'].includes(phase)) {
                 started = true;
                 lastCritical = Date.now();
+                previousVersion = '';
             } else if (phase === 'complete' || phase === 'error') {
                 started = false;
             } else if (started && phase !== 'instructions') {
@@ -215,6 +237,7 @@
                 previous = key;
                 bridge.reportStatus(phase, progress, detail);
             }
+            if (phase === 'ready' || phase === 'current') reportHeadsetVersion();
         }
         // Mutations deliver stage changes before the next user interaction. The
         // interval also covers text rendered after layout or reconnection.

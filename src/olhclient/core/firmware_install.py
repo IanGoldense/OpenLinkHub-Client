@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ipaddress
+from itertools import product
 import logging
 import os
 import socket
@@ -12,11 +13,12 @@ from urllib.parse import urlsplit
 from PySide6.QtCore import QObject, Property, Signal, Slot
 
 from olhclient.api.client import ApiClient, ApiError
-from olhclient.core.firmware import _version_parts
+from olhclient.core.firmware import TRUNCATED_BUILD_PIDS, _version_parts, installed_firmware
 from olhclient.core.firmware_hid import FirmwareHidBridge, FirmwareInterface, select_interface
 from olhclient.core.worker import Worker
 
 log = logging.getLogger(__name__)
+OPENLINKHUB_UNITS = ("OpenLinkHub.service", "openlinkhub.service")
 
 
 def local_server(url: str) -> bool:
@@ -54,12 +56,12 @@ class ServiceHandoff:
 
     def __init__(self, url: str):
         self.url = url
-        self.stopped: list[bool] = []
+        self.stopped: list[tuple[bool, str]] = []
 
     @staticmethod
-    def systemctl(user: bool, *args: str) -> subprocess.CompletedProcess:
+    def systemctl(user: bool, action: str, unit: str) -> subprocess.CompletedProcess:
         command = ["flatpak-spawn", "--host"] if os.environ.get("FLATPAK_ID") else []
-        command += ["systemctl", *(["--user"] if user else []), *args, "OpenLinkHub.service"]
+        command += ["systemctl", *(["--user"] if user else []), action, unit]
         return subprocess.run(command, capture_output=True, text=True, timeout=60, check=False)
 
     def _reachable(self) -> bool:
@@ -73,33 +75,44 @@ class ServiceHandoff:
     def pause(self) -> None:
         if not local_server(self.url):
             raise RuntimeError("Firmware installation requires a local OpenLinkHub connection.")
+        discovery_errors = []
         try:
-            for user in (True, False):
+            # Upstream installs OpenLinkHub.service, while some distribution
+            # packages install openlinkhub.service. Check both systemd scopes.
+            for user, unit in product((True, False), OPENLINKHUB_UNITS):
                 try:
-                    active = self.systemctl(user, "is-active").returncode == 0
+                    status = self.systemctl(user, "is-active", unit)
                 except FileNotFoundError:
                     break  # non-systemd installations can stop their manually launched server
-                if not active:
+                if status.returncode:
+                    if status.stderr.strip():
+                        scope = "user" if user else "system"
+                        discovery_errors.append(f"{scope} {unit}: {status.stderr.strip()}")
                     continue
                 # Remember the original state before a command that could time out.
-                self.stopped.append(user)
-                result = self.systemctl(user, "stop")
+                self.stopped.append((user, unit))
+                result = self.systemctl(user, "stop", unit)
                 if result.returncode:
-                    raise RuntimeError(result.stderr.strip() or "Unable to pause OpenLinkHub.")
+                    raise RuntimeError(result.stderr.strip() or f"Unable to pause {unit}.")
             if self._reachable():
-                raise RuntimeError("OpenLinkHub is still running. Stop the manually launched instance before updating firmware.")
+                message = "OpenLinkHub is still reachable after checking its system and user services."
+                if discovery_errors:
+                    message += " Could not check service status: " + " ".join(discovery_errors)
+                else:
+                    message += " Check for another running OpenLinkHub instance before updating firmware."
+                raise RuntimeError(message)
         except Exception:
             self.resume()
             raise
 
     def resume(self) -> None:
         errors = []
-        for user in self.stopped[:]:
+        for user, unit in self.stopped[:]:
             try:
-                result = self.systemctl(user, "start")
+                result = self.systemctl(user, "start", unit)
                 if result.returncode:
-                    raise RuntimeError(result.stderr.strip() or "systemctl start failed")
-                self.stopped.remove(user)
+                    raise RuntimeError(result.stderr.strip() or f"Could not start {unit}.")
+                self.stopped.remove((user, unit))
             except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
                 errors.append(str(exc))
         if errors:
@@ -126,6 +139,7 @@ class FirmwareInstaller(QObject):
         self._verify_on_close = False
         self._install_error = ""
         self._usb_access = False
+        self._observed_version = ""
 
     @Property(str, notify=changed)
     def state(self) -> str:
@@ -186,6 +200,7 @@ class FirmwareInstaller(QObject):
         self._interface = None
         self._usb_access = False
         self._phase, self._progress, self._attempted = "", -1, False
+        self._observed_version = ""
         try:
             if not self.local:
                 raise RuntimeError("This device is managed by a remote server. Connect to local OpenLinkHub to install firmware.")
@@ -230,6 +245,7 @@ class FirmwareInstaller(QObject):
                 raise RuntimeError("The selected USB device changed. Reconnect it and try again.")
             self._bridge = FirmwareHidBridge(current, self)
             self._bridge.updateStatus.connect(self._web_status)
+            self._bridge.deviceVersion.connect(self._web_version)
             self._bridge.transportError.connect(self._transport_error)
             self._phase = "loading"
             self._set("web", "Connecting to Corsair’s firmware utility…")
@@ -247,9 +263,25 @@ class FirmwareInstaller(QObject):
             return
         if phase in ("uploading", "flashing", "reconnecting", "complete", "review", "error"):
             self._attempted = True
+        if phase in ("uploading", "flashing", "reconnecting"):
+            self._observed_version = ""
+            self._target.pop("verifiedFirmware", None)
         self._phase, self._progress = phase, progress
         self._message = detail or "Select the connected device and follow Corsair’s update instructions."
         self.changed.emit()
+
+    def _web_version(self, version: str) -> None:
+        if self._state != "web" or self._phase not in ("ready", "current"):
+            return
+        # Only use the main-headset version returned from the vendor UI for the
+        # affected headset family, and require a full numeric firmware version.
+        if int(self._target["productId"]) not in TRUNCATED_BUILD_PIDS:
+            return
+        parts = version.split(".")
+        if len(parts) == 3 and all(part.isascii() and part.isdecimal() for part in parts):
+            self._observed_version = version
+            self._target["installedVersion"] = version
+            self.changed.emit()
 
     def _transport_error(self, message: str) -> None:
         if self.canCloseWeb:
@@ -268,7 +300,7 @@ class FirmwareInstaller(QObject):
     def finish(self) -> None:
         if not self.canCloseWeb:
             return
-        verify = self._attempted or self._phase in ("complete", "current")
+        verify = self._attempted or bool(self._observed_version) or self._phase in ("complete", "current")
         self._release(verify, self._message if self._phase == "error" else "")
 
     def _release(self, verify: bool, error: str) -> None:
@@ -297,8 +329,11 @@ class FirmwareInstaller(QObject):
                     continue
                 if str(device.get("serial") or self._target["serial"]) != self._target["serial"]:
                     continue
-                installed = str(device.get("firmware") or "")
+                reported = str(device.get("firmware") or "")
+                installed = installed_firmware(int(self._target["productId"]), reported, self._observed_version)
                 version = _version_parts(installed)
+                if self._observed_version and installed == self._observed_version and not self._attempted:
+                    return installed
                 if target is not None and version is not None and version >= target:
                     return installed
             if time.monotonic() >= deadline:
@@ -311,7 +346,11 @@ class FirmwareInstaller(QObject):
             self._set("error", detail)
         elif installed:
             self._phase, self._progress = "complete", 100
-            self._set("success", f"Installed firmware {installed} verified by OpenLinkHub.")
+            if installed == self._observed_version:
+                self._target["verifiedFirmware"] = installed
+                self._set("success", f"Installed firmware {installed} verified by Corsair’s utility.")
+            else:
+                self._set("success", f"Installed firmware {installed} verified by OpenLinkHub.")
         elif self._verify_on_close:
             self._set("error", "The requested firmware version could not be verified. Check the device connection and its firmware before trying again.")
         else:
